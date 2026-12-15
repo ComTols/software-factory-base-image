@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "runId": "3f0c9a7e-2b1d-4c8e-9f6a-0d5e8b7c1a24",
+  "ticket": {
+    "id": "SF-42",
+    "title": "Implement User Service",
+    "branch": "SF-42-implement-user-service",
+    "descriptionFile": "/run/factory/config/ticket.md"
+  },
+  "git": {
+    "authorName": "Software Factory Agent",
+    "authorEmail": "agent@example.com"
+  },
+  "repositories": [
+    {
+      "id": "backend-repo",
+      "name": "backend",
+      "url": "https://git.example.com/team/backend.git",
+      "baseBranch": "master",
+      "authentication": {
+        "type": "https_token",
+        "username": "oauth2",
+        "secretFile": "/run/factory/secrets/backend-token"
+      }
+    },
+    {
+      "id": "frontend-repo",
+      "name": "frontend",
+      "url": "https://git.example.com/team/frontend.git",
+      "baseBranch": "main",
+      "authentication": {
+        "type": "https_token",
+        "username": "oauth2",
+        "secretFile": "/run/factory/secrets/frontend-token"
+      }
+    },
+    {
+      "id": "docs-repo",
+      "name": "docs",
+      "url": "https://github.com/example-org/public-docs.git",
+      "baseBranch": "main",
+      "authentication": { "type": "none" }
+    },
+    {
+      "id": "infra-repo",
+      "name": "infra",
+      "url": "ssh://git@git.example.com:2222/team/infra.git",
+      "baseBranch": "main",
+      "authentication": {
+        "type": "ssh",
+        "privateKeyFile": "/run/factory/secrets/infra-deploy-key",
+        "knownHostsFile": "/run/factory/config/known_hosts"
+      }
+    }
+  ]
+}

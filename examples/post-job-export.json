@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "runId": "3f0c9a7e-2b1d-4c8e-9f6a-0d5e8b7c1a24",
+  "ticketId": "SF-42",
+  "phase": "export",
+  "branch": "SF-42-implement-user-service",
+  "git": {
+    "authorName": "Software Factory Agent",
+    "authorEmail": "agent@example.com"
+  },
+  "commitMessage": "chore(SF-42): finalize agent run",
+  "exportTicket": true,
+  "repositories": [
+    {
+      "id": "backend-repo",
+      "name": "backend",
+      "expectedInitialCommit": "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+    },
+    {
+      "id": "frontend-repo",
+      "name": "frontend",
+      "expectedInitialCommit": "9c1185a5c5e9fc54612808977ee8f548b2258d31"
+    }
+  ]
+}

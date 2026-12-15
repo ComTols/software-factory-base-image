@@ -1,0 +1,9 @@
+.git
+.idea
+.github
+tests
+docs
+examples
+*.md
+!defaults/*.md
+Makefile

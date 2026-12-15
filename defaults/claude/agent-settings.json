@@ -1,0 +1,56 @@
+{
+  "permissions": {
+    "defaultMode": "acceptEdits",
+    "disableBypassPermissionsMode": "disable",
+    "deny": [
+      "Read(//home/agent/.claude/**)",
+      "Edit(//home/agent/.claude/**)",
+      "Read(//run/factory/**)",
+      "Edit(//workspace/.factory/context.json)",
+      "Bash(git push *)",
+      "Bash(git push)"
+    ]
+  },
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "autoAllowBashIfSandboxed": true,
+    "allowUnsandboxedCommands": false,
+    "enableWeakerNestedSandbox": false,
+    "allowNestedUserNamespaces": false,
+    "network": {
+      "strictAllowlist": true,
+      "allowedDomains": [
+        "registry.npmjs.org",
+        "*.npmjs.org",
+        "registry.yarnpkg.com",
+        "repo.yarnpkg.com",
+        "pypi.org",
+        "files.pythonhosted.org",
+        "proxy.golang.org",
+        "sum.golang.org",
+        "index.golang.org",
+        "golang.org",
+        "go.dev",
+        "dl.google.com",
+        "crates.io",
+        "index.crates.io",
+        "static.crates.io",
+        "static.rust-lang.org",
+        "repo.maven.apache.org",
+        "repo1.maven.org",
+        "plugins.gradle.org",
+        "plugins-artifacts.gradle.org",
+        "services.gradle.org",
+        "downloads.gradle.org",
+        "downloads.gradle-dn.com"
+      ]
+    },
+    "filesystem": {
+      "denyRead": [
+        "/home/agent/.claude/.credentials.json",
+        "/run/factory"
+      ]
+    }
+  }
+}

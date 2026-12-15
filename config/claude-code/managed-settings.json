@@ -1,0 +1,36 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(//home/agent/.claude/.credentials.json)",
+      "Edit(//home/agent/.claude/.credentials.json)",
+      "Edit(//home/agent/.claude/.claude.json)",
+      "Edit(//home/agent/.claude/settings.json)",
+      "Read(//run/factory/**)",
+      "Edit(//run/factory/**)",
+      "Edit(//etc/claude-code/**)",
+      "Edit(//opt/factory/**)",
+      "Edit(//workspace/.factory/context.json)"
+    ],
+    "disableBypassPermissionsMode": "disable"
+  },
+  "allowManagedHooksOnly": true,
+  "enableAllProjectMcpServers": false,
+  "sandbox": {
+    "filesystem": {
+      "denyRead": [
+        "/home/agent/.claude/.credentials.json",
+        "/run/factory"
+      ],
+      "denyWrite": [
+        "/home/agent/.claude/.credentials.json",
+        "/home/agent/.claude/.claude.json",
+        "/home/agent/.claude/settings.json",
+        "/workspace/.factory/context.json"
+      ],
+      "allowManagedReadPathsOnly": true
+    },
+    "credentials": {
+      "preset": "standard"
+    }
+  }
+}

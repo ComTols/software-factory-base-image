@@ -1,0 +1,138 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://software-factory.local/schemas/initialization.schema.json",
+  "title": "Software Factory workspace initialization configuration",
+  "description": "Input of the prepare mode (prepare-workspace.sh --config <file>). Secrets are never embedded; they are referenced through files below /run/factory/secrets/. Additional semantic rules (path normalization, unique names, branch name validity, URL/authentication compatibility) are enforced by the validator and documented in README.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "runId", "ticket", "git", "repositories"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "runId": { "$ref": "#/$defs/runId" },
+    "ticket": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title"],
+      "properties": {
+        "id": {
+          "description": "Ticket identifier, e.g. SF-42.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$"
+        },
+        "title": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "branch": {
+          "description": "Explicit ticket branch. When omitted, <ticket.id>-<normalized-title> is derived. The Orchestrator should persist the branch reported in the prepare result and pass it explicitly on later runs.",
+          "$ref": "#/$defs/branchName"
+        },
+        "descriptionFile": {
+          "description": "Markdown ticket description below /run/factory/config/. When omitted, a minimal Markdown ticket is generated from id and title.",
+          "$ref": "#/$defs/absolutePath"
+        }
+      }
+    },
+    "git": { "$ref": "#/$defs/gitIdentity" },
+    "repositories": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "items": { "$ref": "#/$defs/repository" }
+    }
+  },
+  "$defs": {
+    "runId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+    },
+    "branchName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]*$"
+    },
+    "absolutePath": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 512,
+      "pattern": "^/[A-Za-z0-9._/-]+$"
+    },
+    "repositoryName": {
+      "description": "Directory name below /workspace/repositories/. Compared case-insensitively for uniqueness.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+    },
+    "repositoryId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+    },
+    "gitIdentity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["authorName", "authorEmail"],
+      "properties": {
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "authorEmail": { "type": "string", "minLength": 3, "maxLength": 254 }
+      }
+    },
+    "authentication": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type"],
+          "properties": { "type": { "const": "none" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "username", "secretFile"],
+          "properties": {
+            "type": { "const": "https_token" },
+            "username": { "type": "string", "pattern": "^[A-Za-z0-9._@+-]{1,128}$" },
+            "secretFile": {
+              "description": "File below /run/factory/secrets/ containing only the token.",
+              "$ref": "#/$defs/absolutePath"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "privateKeyFile", "knownHostsFile"],
+          "properties": {
+            "type": { "const": "ssh" },
+            "privateKeyFile": {
+              "description": "Unencrypted private key below /run/factory/secrets/.",
+              "$ref": "#/$defs/absolutePath"
+            },
+            "knownHostsFile": {
+              "description": "Trusted known_hosts file below /run/factory/config/ or /run/factory/secrets/. Host key verification is always strict.",
+              "$ref": "#/$defs/absolutePath"
+            }
+          }
+        }
+      ]
+    },
+    "remoteUrl": {
+      "description": "https://host[:port]/path (authentication none or https_token) or ssh://[user@]host[:port]/path or user@host:path (authentication ssh). Embedded credentials, query strings and fragments are rejected.",
+      "type": "string",
+      "minLength": 8,
+      "maxLength": 1024
+    },
+    "repository": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "url", "baseBranch", "authentication"],
+      "properties": {
+        "id": { "$ref": "#/$defs/repositoryId" },
+        "name": { "$ref": "#/$defs/repositoryName" },
+        "url": { "$ref": "#/$defs/remoteUrl" },
+        "baseBranch": { "$ref": "#/$defs/branchName" },
+        "authentication": { "$ref": "#/$defs/authentication" },
+        "tlsCaFile": {
+          "description": "Optional PEM CA bundle (below /run/factory/config/ or /run/factory/secrets/) that replaces the system CA store for this https repository only; intended for self-hosted Git servers with private CAs.",
+          "$ref": "#/$defs/absolutePath"
+        }
+      }
+    }
+  }
+}

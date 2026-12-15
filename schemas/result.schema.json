@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://software-factory.local/schemas/result.schema.json",
+  "title": "Software Factory operation result",
+  "description": "Exactly one result document is written to stdout by prepare-workspace.sh, export-workspace.sh and publish-workspace.sh (also when invoked through entrypoint.sh or post-job.sh). Human-readable diagnostics go to stderr. The export phase additionally stores the document as /artifacts/export-result.json.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "operation", "status", "exitCode", "runId", "repositories"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "operation": { "enum": ["prepare", "export", "publish"] },
+    "status": {
+      "description": "success: every repository succeeded. failed: the operation failed and no repository was published. partial_failure: publish only; at least one repository was published (or already published) and at least one failed.",
+      "enum": ["success", "failed", "partial_failure"]
+    },
+    "exitCode": { "type": "integer", "minimum": 0, "maximum": 255 },
+    "runId": { "type": ["string", "null"] },
+    "ticketId": { "type": ["string", "null"] },
+    "branch": { "type": ["string", "null"] },
+    "branchSource": { "enum": ["explicit", "derived", null] },
+    "error": { "$ref": "#/$defs/error" },
+    "repositories": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/repository" }
+    },
+    "ticket": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "status": { "enum": ["written", "exported", "skipped", "failed"] },
+        "path": { "type": "string" },
+        "outputFile": { "type": "string" },
+        "bytes": { "type": "integer" },
+        "error": { "$ref": "#/$defs/error" }
+      }
+    },
+    "context": {
+      "description": "prepare only: location of the generated context file.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "path": { "type": "string" } }
+    }
+  },
+  "$defs": {
+    "sha": { "type": ["string", "null"], "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$" },
+    "error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message"],
+      "properties": {
+        "code": {
+          "description": "Stable machine-readable error code, see README.md (Exit codes and structured output).",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "message": { "type": "string" },
+        "details": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "repository": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "status"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "path": { "type": "string" },
+        "branch": { "type": "string" },
+        "baseBranch": { "type": "string" },
+        "status": {
+          "enum": ["prepared", "exported", "published", "already_published", "no_changes", "failed", "not_attempted"]
+        },
+        "branchExisted": { "description": "prepare: the ticket branch already existed on the remote and was checked out.", "type": "boolean" },
+        "initialCommit": { "$ref": "#/$defs/sha" },
+        "finalCommit": { "$ref": "#/$defs/sha" },
+        "remoteCommitBefore": { "description": "publish: remote ticket branch head before pushing (null if the branch did not exist).", "$ref": "#/$defs/sha" },
+        "remoteCommitAfter": { "description": "publish: remote ticket branch head observed after pushing.", "$ref": "#/$defs/sha" },
+        "fallbackCommitCreated": { "type": "boolean" },
+        "commitCount": { "description": "Number of commits in initialCommit..finalCommit.", "type": "integer", "minimum": 0 },
+        "commits": {
+          "description": "Commit ids in initialCommit..finalCommit, newest first (at most 1000).",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "bundle": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "path": { "type": "string" },
+            "sha256": { "type": "string" },
+            "bytes": { "type": "integer" }
+          }
+        },
+        "error": { "$ref": "#/$defs/error" }
+      }
+    }
+  }
+}

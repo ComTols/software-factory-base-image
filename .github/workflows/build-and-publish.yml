@@ -1,0 +1,82 @@
+name: build-and-publish
+
+# Every push to master allocates the next patch version tag (vX.Y.Z), builds
+# and smoke-tests the image, and publishes it to GHCR. Pull requests only
+# build and test; they never publish.
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+# No concurrency group: GitHub would cancel pending runs. Concurrent pushes are
+# handled by conflict-safe tag allocation in ci/allocate-version.sh.
+
+permissions:
+  contents: read
+
+env:
+  LOCAL_IMAGE: factory-base-image:ci
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write   # push the version tag
+      packages: write   # publish to GHCR
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Allocate version
+        id: version
+        if: github.event_name == 'push'
+        run: bash ci/allocate-version.sh --commit "${GITHUB_SHA}" --run-id "${GITHUB_RUN_ID}"
+
+      - name: Compute image metadata
+        id: meta
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "image=${image}" >> "${GITHUB_OUTPUT}"
+          echo "version=${{ steps.version.outputs.version || '0.0.0-pr' }}" >> "${GITHUB_OUTPUT}"
+          echo "created=$(git log -1 --format=%cI "${GITHUB_SHA}")" >> "${GITHUB_OUTPUT}"
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: ${{ env.LOCAL_IMAGE }}
+          build-args: |
+            IMAGE_VERSION=${{ steps.meta.outputs.version }}
+            IMAGE_REVISION=${{ github.sha }}
+            IMAGE_CREATED=${{ steps.meta.outputs.created }}
+            IMAGE_SOURCE=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke test
+        run: IMAGE="${LOCAL_IMAGE}" bash tests/smoke-test.sh
+
+      - name: Log in to GHCR
+        if: github.event_name == 'push'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish image
+        if: github.event_name == 'push'
+        run: |
+          image="${{ steps.meta.outputs.image }}"
+          docker tag "${LOCAL_IMAGE}" "${image}:${{ steps.meta.outputs.version }}"
+          docker tag "${LOCAL_IMAGE}" "${image}:sha-${GITHUB_SHA}"
+          docker push "${image}:${{ steps.meta.outputs.version }}"
+          docker push "${image}:sha-${GITHUB_SHA}"

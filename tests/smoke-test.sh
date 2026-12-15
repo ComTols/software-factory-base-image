@@ -1,0 +1,158 @@
+#!/usr/bin/env bash
+# Minimal smoke test for the image. Requires Docker and jq (falls back to the
+# image's jq). Usage: IMAGE=factory-base-image:dev bash tests/smoke-test.sh
+# shellcheck source=lib/testlib.sh
+source "$(dirname "$0")/lib/testlib.sh"
+
+test_toolchains() {
+  docker run --rm -i --network none --entrypoint bash "${IMAGE}" -s <<'EOF'
+set -euo pipefail
+for t in git git-lfs gcc g++ clang make cmake ninja gdb jq yq rg fd shellcheck shfmt protoc \
+         go gopls golangci-lint gofumpt goimports staticcheck dlv govulncheck mockgen gotests ogen \
+         oapi-codegen sqlc air protoc-gen-go protoc-gen-go-grpc node npm pnpm yarn tsc ng eslint prettier \
+         python3 pipx uv pytest ruff mypy black rustc cargo java mvn claude bwrap; do
+  command -v "$t" >/dev/null || { echo "missing tool: $t" >&2; exit 1; }
+done
+claude --version
+test "$(id -u):$(id -g)" = "1000:1000"
+! command -v sudo
+! touch /opt/factory/bin/entrypoint.sh 2>/dev/null
+! touch /etc/claude-code/managed-settings.json 2>/dev/null
+! touch /usr/local/bin/x 2>/dev/null
+cd "$(mktemp -d)"
+printf 'package main\nimport "fmt"\nfunc main() { fmt.Println("ok") }\n' > main.go
+go mod init smoke >/dev/null 2>&1
+test "$(go run .)" = ok
+for target in linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
+  GOOS="${target%/*}" GOARCH="${target#*/}" CGO_ENABLED=0 go build -o "out-${target/\//-}" .
+done
+file out-linux-arm64 | grep -q aarch64
+file out-windows-amd64 | grep -q 'PE32+'
+CGO_ENABLED=1 CC=aarch64-linux-gnu-gcc GOOS=linux GOARCH=arm64 go build -o cgo-arm64 .
+CGO_ENABLED=1 CC=x86_64-w64-mingw32-gcc GOOS=windows GOARCH=amd64 go build -o cgo-win.exe .
+node -e 'console.log(1)' >/dev/null
+python3 -c 'print(1)' >/dev/null
+printf 'fn main(){println!("ok");}\n' > m.rs && rustc -o m m.rs && test "$(./m)" = ok
+printf 'class H{public static void main(String[] a){System.out.println("ok");}}\n' > H.java && test "$(java H.java)" = ok
+EOF
+}
+
+test_end_to_end() {
+  start_git_server
+  local tok_a="sftest-backend-${RANDOM}${RANDOM}" tok_b="sftest-frontend-${RANDOM}${RANDOM}"
+  git_admin create-repo team/backend.git oauth2 "${tok_a}" false master >/dev/null
+  git_admin create-repo team/frontend.git oauth2 "${tok_b}" false main >/dev/null
+  local ca ws cfg sec art prof cfg2 sec2
+  ca="$(git_admin cert)"
+  ws="$(new_volume ws)"; cfg="$(new_volume cfg)"; sec="$(new_volume sec)"; art="$(new_volume art)"
+  prof="$(new_volume prof)"; cfg2="$(new_volume cfg2)"; sec2="$(new_volume sec2)"
+  for v in "${ws}" "${art}" "${prof}"; do vol_init "${v}"; done
+  printf '%s\n' "${ca}" | vol_write "${cfg}" ca.pem
+  printf '%s\n' "${ca}" | vol_write "${cfg2}" ca.pem
+  printf '# SF-42\n\nOriginal requirements.\n' | vol_write "${cfg}" ticket.md
+  printf '%s\n' "${tok_a}" | vol_write "${sec}" backend-token 0400
+  printf '%s\n' "${tok_b}" | vol_write "${sec}" frontend-token 0400
+  printf '%s\n' "${tok_a}" | vol_write "${sec2}" backend-token 0400
+  printf '%s\n' "${tok_b}" | vol_write "${sec2}" frontend-token 0400
+
+  repo_json() { # name base token-file
+    jq -cn --arg n "$1" --arg b "$2" --arg s "/run/factory/secrets/$3" --arg u "${GIT_BASE_URL}/team/$1.git" \
+      '{id: ($n + "-repo"), name: $n, url: $u, baseBranch: $b, tlsCaFile: "/run/factory/config/ca.pem",
+        authentication: {type: "https_token", username: "oauth2", secretFile: $s}}'
+  }
+  jq -n --argjson a "$(repo_json backend master backend-token)" --argjson b "$(repo_json frontend main frontend-token)" \
+    '{schemaVersion: 1, runId: "run-1", ticket: {id: "SF-42", title: "Implement User Service", descriptionFile: "/run/factory/config/ticket.md"},
+      git: {authorName: "Software Factory Agent", authorEmail: "agent@example.com"}, repositories: [$a, $b]}' |
+    vol_write "${cfg}" job.json
+
+  # 1. prepare (credentials mounted)
+  run_container --network "${GIT_NETWORK}" -v "${ws}:/workspace" -v "${cfg}:/run/factory/config:ro" \
+    -v "${sec}:/run/factory/secrets:ro" -- prepare --config /run/factory/config/job.json
+  [[ "${LAST_EXIT}" -eq 0 ]] || { show_last; return 1; }
+  local prep="${LAST_OUTPUT}"
+  assert_json "${prep}" '.branch' SF-42-implement-user-service
+  assert_not_contains "${prep}${LAST_STDERR}" "${tok_a}" "token in prepare output"
+  # independent credentials: each repo only ever saw its own token
+  local log
+  log="$(git_admin log)"
+  assert_eq 0 "$(jq -s --arg t "${tok_b}" '[.[] | select(.repo == "team/backend.git" and .presented.token == $t)] | length' <<<"${log}")"
+  assert_eq 0 "$(jq -s --arg t "${tok_a}" '[.[] | select(.repo == "team/frontend.git" and .presented.token == $t)] | length' <<<"${log}")"
+
+  # 2. simulated agent: no secrets, no network; commits locally and leaves changes
+  local agent_out
+  agent_out="$(docker run --rm -i "${RUNTIME_OPTS[@]}" --network none -v "${ws}:/workspace" -v "${prof}:/home/agent/.claude" \
+    --entrypoint bash "${IMAGE}" -s <<'EOF'
+set -euo pipefail
+ls -A /run/factory/secrets | wc -l
+grep -rl sftest- /workspace /run/factory 2>/dev/null | wc -l
+env | grep -c sftest- || true
+cd /workspace/repositories/backend
+git push 2>/dev/null && echo PUSHED || true
+echo feature > src/feature.txt && git add -A && git commit -qm "feat(SF-42): add feature"
+echo uncommitted >> README.md; echo new > untracked.txt; rm obsolete.txt; mkdir -p build; echo x > build/out.log
+echo "## Implementation Notes" >> /workspace/.factory/ticket.md
+EOF
+)"
+  assert_eq $'0\n0\n0' "${agent_out}" "agent container sees secrets"
+
+  # 3. export (credential-free)
+  jq -n --argjson p "${prep}" '{schemaVersion: 1, runId: "run-1", ticketId: "SF-42", phase: "export", branch: $p.branch,
+      git: {authorName: "Software Factory Agent", authorEmail: "agent@example.com"},
+      repositories: [$p.repositories[] | {id, name, expectedInitialCommit: .initialCommit}]}' | vol_write "${cfg}" export.json
+  run_container --network none -v "${ws}:/workspace" -v "${cfg}:/run/factory/config:ro" -v "${art}:/artifacts" \
+    -- post-job --config /run/factory/config/export.json
+  [[ "${LAST_EXIT}" -eq 0 ]] || { show_last; return 1; }
+  local exp="${LAST_OUTPUT}"
+  assert_json "${exp}" '.repositories[0].commitCount' 2
+  assert_json "${exp}" '.repositories[0].fallbackCommitCreated' true
+  assert_json "${exp}" '.repositories[1].fallbackCommitCreated' false
+
+  # 4. publish (push credentials + artifacts, no workspace)
+  jq -n --argjson p "${prep}" --argjson e "${exp}" --argjson a "$(repo_json backend master backend-token)" \
+    --argjson b "$(repo_json frontend main frontend-token)" \
+    '{schemaVersion: 1, runId: "run-1", ticketId: "SF-42", phase: "publish", branch: $p.branch,
+      repositories: [[$a, $b], $p.repositories, $e.repositories] | transpose
+        | map(.[0] + {expectedInitialCommit: .[1].initialCommit, expectedFinalCommit: .[2].finalCommit} | del(.baseBranch))}' |
+    vol_write "${cfg2}" publish.json
+  run_container --network "${GIT_NETWORK}" -v "${art}:/artifacts:ro" -v "${cfg2}:/run/factory/config:ro" \
+    -v "${sec2}:/run/factory/secrets:ro" -- post-job --config /run/factory/config/publish.json
+  [[ "${LAST_EXIT}" -eq 0 ]] || { show_last; return 1; }
+  assert_json "${LAST_OUTPUT}" '.repositories[0].status' published
+  assert_json "${LAST_OUTPUT}" '.repositories[1].status' no_changes
+  assert_eq "$(jq -r '.repositories[0].finalCommit' <<<"${exp}")" "$(git_admin head team/backend.git SF-42-implement-user-service | tr -d '\r')"
+  local tree
+  tree="$(git_admin ls-tree team/backend.git SF-42-implement-user-service)"
+  assert_contains "${tree}" untracked.txt
+  assert_not_contains "${tree}" obsolete.txt
+  assert_not_contains "${tree}" build/out.log
+  assert_contains "$(git_admin log-subjects team/backend.git SF-42-implement-user-service)" "chore(SF-42): finalize agent run"
+  assert_contains "$(vol_read "${art}" ticket.md)" "Implementation Notes"
+
+  # 5. re-publishing the same commit is safe
+  run_container --network "${GIT_NETWORK}" -v "${art}:/artifacts:ro" -v "${cfg2}:/run/factory/config:ro" \
+    -v "${sec2}:/run/factory/secrets:ro" -- post-job --config /run/factory/config/publish.json
+  assert_json "${LAST_OUTPUT}" '.repositories[0].status' already_published
+
+  # 6. agent mode refuses to start when secrets are mounted
+  run_container -v "${ws}:/workspace" -v "${prof}:/home/agent/.claude" -v "${sec}:/run/factory/secrets:ro" -- agent -- --version
+  assert_eq 21 "${LAST_EXIT}" "agent mode with secrets mounted"
+  # agent mode starts Claude Code with the sandbox disabled (no seccomp profile needed)
+  run_container -e FACTORY_AGENT_SANDBOX=off -v "${ws}:/workspace" -v "${prof}:/home/agent/.claude" -- agent -- --version
+  assert_eq 0 "${LAST_EXIT}" "agent mode --version"; assert_contains "${LAST_OUTPUT}" "Claude Code"
+}
+
+test_invalid_config() {
+  local cfg ws
+  cfg="$(new_volume badcfg)"; ws="$(new_volume badws)"; vol_init "${ws}"
+  echo '{"schemaVersion":1,"runId":"r","ticket":{"id":"SF-1","title":"x"},"git":{"authorName":"a","authorEmail":"a@b.c"},
+    "repositories":[{"id":"a","name":"../escape","url":"https://u:p@h/x.git","baseBranch":"main","authentication":{"type":"none"}}]}' |
+    vol_write "${cfg}" job.json
+  run_container --network none -v "${ws}:/workspace" -v "${cfg}:/run/factory/config:ro" -- prepare --config /run/factory/config/job.json
+  assert_eq 10 "${LAST_EXIT}"
+  assert_json "${LAST_OUTPUT}" '.error.code' invalid_configuration
+}
+
+run_test "toolchains, user and immutability" test_toolchains
+run_test "invalid configuration is rejected" test_invalid_config
+run_test "prepare -> agent -> export -> publish" test_end_to_end
+finish_tests

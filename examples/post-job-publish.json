@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "runId": "3f0c9a7e-2b1d-4c8e-9f6a-0d5e8b7c1a24",
+  "ticketId": "SF-42",
+  "phase": "publish",
+  "branch": "SF-42-implement-user-service",
+  "repositories": [
+    {
+      "id": "backend-repo",
+      "name": "backend",
+      "url": "https://git.example.com/team/backend.git",
+      "expectedInitialCommit": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+      "expectedFinalCommit": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+      "authentication": {
+        "type": "https_token",
+        "username": "oauth2",
+        "secretFile": "/run/factory/secrets/backend-push-token"
+      }
+    },
+    {
+      "id": "frontend-repo",
+      "name": "frontend",
+      "url": "https://git.example.com/team/frontend.git",
+      "expectedInitialCommit": "9c1185a5c5e9fc54612808977ee8f548b2258d31",
+      "authentication": {
+        "type": "https_token",
+        "username": "oauth2",
+        "secretFile": "/run/factory/secrets/frontend-push-token"
+      }
+    }
+  ]
+}

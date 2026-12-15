@@ -1,0 +1,171 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://software-factory.local/schemas/post-job.schema.json",
+  "title": "Software Factory post-job configuration",
+  "description": "Input of post-job.sh --config <file>. phase=export runs in a credential-free container with the agent workspace mounted and writes Git bundles to /artifacts. phase=publish runs in a trusted container WITHOUT the workspace, receives /artifacts read-only plus repository-specific push credentials, and pushes verified commits to the ticket branch.",
+  "type": "object",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/exportConfig"
+    },
+    {
+      "$ref": "#/$defs/publishConfig"
+    }
+  ],
+  "$defs": {
+    "sha": {
+      "description": "Full commit id (SHA-1 or SHA-256 object format).",
+      "type": "string",
+      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "exportRepository": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "expectedInitialCommit"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "initialization.schema.json#/$defs/repositoryId"
+        },
+        "name": {
+          "$ref": "initialization.schema.json#/$defs/repositoryName"
+        },
+        "expectedInitialCommit": {
+          "description": "initialCommit reported by the prepare result for this repository.",
+          "$ref": "#/$defs/sha"
+        }
+      }
+    },
+    "publishRepository": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "url",
+        "expectedInitialCommit",
+        "authentication"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "initialization.schema.json#/$defs/repositoryId"
+        },
+        "name": {
+          "$ref": "initialization.schema.json#/$defs/repositoryName"
+        },
+        "url": {
+          "$ref": "initialization.schema.json#/$defs/remoteUrl"
+        },
+        "expectedInitialCommit": {
+          "$ref": "#/$defs/sha"
+        },
+        "expectedFinalCommit": {
+          "description": "Optional. finalCommit reported by the export result. When set, publishing fails unless the bundle's branch head is exactly this commit.",
+          "$ref": "#/$defs/sha"
+        },
+        "authentication": {
+          "$ref": "initialization.schema.json#/$defs/authentication"
+        },
+        "tlsCaFile": {
+          "$ref": "initialization.schema.json#/$defs/absolutePath"
+        }
+      }
+    },
+    "exportConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "runId",
+        "ticketId",
+        "phase",
+        "branch",
+        "git",
+        "repositories"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "runId": {
+          "$ref": "initialization.schema.json#/$defs/runId"
+        },
+        "ticketId": {
+          "$ref": "#/$defs/ticketId"
+        },
+        "phase": {
+          "const": "export"
+        },
+        "branch": {
+          "$ref": "initialization.schema.json#/$defs/branchName"
+        },
+        "git": {
+          "description": "Identity used for the fallback commit.",
+          "$ref": "initialization.schema.json#/$defs/gitIdentity"
+        },
+        "commitMessage": {
+          "description": "Fallback commit message. Default: chore(<ticketId>): finalize agent run",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "exportTicket": {
+          "description": "Copy /workspace/.factory/ticket.md to /artifacts/ticket.md after validation. Default: true.",
+          "type": "boolean"
+        },
+        "repositories": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/exportRepository"
+          }
+        }
+      }
+    },
+    "publishConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "runId",
+        "ticketId",
+        "phase",
+        "branch",
+        "repositories"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "runId": {
+          "$ref": "initialization.schema.json#/$defs/runId"
+        },
+        "ticketId": {
+          "$ref": "#/$defs/ticketId"
+        },
+        "phase": {
+          "const": "publish"
+        },
+        "branch": {
+          "$ref": "initialization.schema.json#/$defs/branchName"
+        },
+        "repositories": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/publishRepository"
+          }
+        }
+      }
+    },
+    "ticketId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$"
+    }
+  }
+}
