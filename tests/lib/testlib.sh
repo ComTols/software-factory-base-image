@@ -75,7 +75,12 @@ fail() {
 run_test() {
   local name="$1" fn="$2" status=0
   begin_test "${name}"
-  (set -o errexit; "${fn}") || status=$?
+  # errexit is ignored inside a subshell that is part of an || list, so the
+  # status is collected with errexit temporarily disabled instead.
+  set +o errexit
+  (set -o errexit; "${fn}")
+  status=$?
+  set -o errexit
   if [[ "${status}" -eq 0 ]]; then
     pass
   else

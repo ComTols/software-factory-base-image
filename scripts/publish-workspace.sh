@@ -31,8 +31,8 @@ source /opt/factory/lib/git.sh
 factory_init publish-workspace publish
 git_env_init
 
-config_path="$(parse_config_argument publish "$@")"
-config="$(validate_config publish post-job "${config_path}")"
+load_config publish post-job "$@"
+config="${CONFIG}"
 if [[ "$(jq -r '.phase' <<<"${config}")" != "publish" ]]; then
   fail_early publish "${EXIT_INVALID_CONFIG}" invalid_configuration "configuration phase must be 'publish'"
 fi

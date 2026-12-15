@@ -17,8 +17,8 @@ source /opt/factory/lib/git.sh
 factory_init prepare-workspace prepare
 git_env_init
 
-config_path="$(parse_config_argument prepare "$@")"
-config="$(validate_config prepare initialization "${config_path}")"
+load_config prepare initialization "$@"
+config="${CONFIG}"
 
 run_id="$(jq -r '.runId' <<<"${config}")"
 ticket_id="$(jq -r '.ticket.id' <<<"${config}")"

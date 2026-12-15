@@ -13,7 +13,10 @@
 source /opt/factory/lib/common.sh
 
 factory_init post-job post-job
-config_path="$(parse_config_argument post-job "$@")"
+if [[ $# -ne 2 || "$1" != "--config" || "$2" != /* ]]; then
+  fail_early post-job "${EXIT_USAGE}" usage_error "usage: post-job.sh --config <absolute-path-to-json>"
+fi
+config_path="$2"
 
 phase=""
 if [[ -f "${config_path}" && ! -L "${config_path}" ]]; then

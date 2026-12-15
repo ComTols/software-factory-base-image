@@ -21,8 +21,8 @@ source /opt/factory/lib/git.sh
 factory_init export-workspace export
 git_env_init
 
-config_path="$(parse_config_argument export "$@")"
-config="$(validate_config export post-job "${config_path}")"
+load_config export post-job "$@"
+config="${CONFIG}"
 if [[ "$(jq -r '.phase' <<<"${config}")" != "export" ]]; then
   fail_early export "${EXIT_INVALID_CONFIG}" invalid_configuration "configuration phase must be 'export'"
 fi

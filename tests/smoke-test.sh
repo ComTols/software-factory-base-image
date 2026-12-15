@@ -84,8 +84,8 @@ test_end_to_end() {
     --entrypoint bash "${IMAGE}" -s <<'EOF'
 set -euo pipefail
 ls -A /run/factory/secrets | wc -l
-grep -rl sftest- /workspace /run/factory 2>/dev/null | wc -l
-env | grep -c sftest- || true
+{ grep -rl sftest- /workspace /run/factory 2>/dev/null || true; } | wc -l
+{ env | grep sftest- || true; } | wc -l
 cd /workspace/repositories/backend
 git push 2>/dev/null && echo PUSHED || true
 echo feature > src/feature.txt && git add -A && git commit -qm "feat(SF-42): add feature"

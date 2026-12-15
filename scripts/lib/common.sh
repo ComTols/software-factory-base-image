@@ -140,31 +140,28 @@ fail_early() {
   exit "${exit_code}"
 }
 
-# parse_config_argument <operation> "$@"
-# Accepts exactly: --config <path>. Prints the path.
-parse_config_argument() {
-  local operation="$1"
-  shift
+# load_config <operation> <kind> "$@"
+# Accepts exactly: --config <absolute-path>. Validates the file and sets the
+# globals CONFIG_PATH and CONFIG (normalized JSON). Must not be called in a
+# command substitution, because failures exit the script.
+load_config() {
+  local operation="$1" kind="$2"
+  shift 2
   if [[ $# -ne 2 || "$1" != "--config" ]]; then
     fail_early "${operation}" "${EXIT_USAGE}" usage_error "usage: --config <absolute-path-to-json>"
   fi
   if [[ "$2" != /* ]]; then
     fail_early "${operation}" "${EXIT_USAGE}" usage_error "the configuration path must be absolute: $2"
   fi
-  printf '%s' "$2"
-}
-
-# validate_config <operation> <kind> <path>
-# Validates a configuration file and prints the normalized JSON document.
-validate_config() {
-  local operation="$1" kind="$2" path="$3" output status=0
-  output="$("${FACTORY_PY[@]}" validate "${kind}" "${path}")" || status=$?
+  CONFIG_PATH="$2"
+  local output status=0
+  output="$("${FACTORY_PY[@]}" validate "${kind}" "${CONFIG_PATH}")" || status=$?
   if [[ "${status}" -ne 0 ]]; then
     local details
     details="$(jq -c '.errors // ["configuration validation failed"]' <<<"${output}" 2>/dev/null || echo '["configuration validation failed"]')"
-    fail_early "${operation}" "${EXIT_INVALID_CONFIG}" invalid_configuration "configuration file is invalid: ${path}" "${details}"
+    fail_early "${operation}" "${EXIT_INVALID_CONFIG}" invalid_configuration "configuration file is invalid: ${CONFIG_PATH}" "${details}"
   fi
-  printf '%s' "${output}"
+  CONFIG="${output}"
 }
 
 # check_secret_file <path>: returns 0 if the secret file is usable, otherwise
