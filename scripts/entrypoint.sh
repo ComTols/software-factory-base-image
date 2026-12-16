@@ -115,7 +115,7 @@ check_sandbox() {
   fi
   if ! /usr/bin/bwrap --ro-bind / / --dev /dev "${proc_args[@]}" --unshare-all --die-with-parent --new-session /bin/true 2>"${TMPDIR:-/tmp}/bwrap-check.$$"; then
     err "the Claude Code sandbox (bubblewrap) cannot start in this container: $(tr '\n' ' ' <"${TMPDIR:-/tmp}/bwrap-check.$$")"
-    err "start the agent container with the seccomp profile security/seccomp-agent-sandbox.json (see docs/orchestrator-integration.md),"
+    err "start the agent container with the seccomp profile /opt/factory/security/seccomp-agent-sandbox.json from this image (docker cp it out of a created container; see README.md),"
     err "use FACTORY_AGENT_SANDBOX=weak if /proc cannot be mounted, or FACTORY_AGENT_SANDBOX=off to rely on container isolation only"
     rm -f "${TMPDIR:-/tmp}/bwrap-check.$$"
     exit "${EXIT_SANDBOX_UNAVAILABLE}"

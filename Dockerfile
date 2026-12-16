@@ -265,6 +265,9 @@ RUN CLAUDE_CONFIG_DIR=/tmp/claude-build HOME=/tmp/build-home bash /tmp/collect-i
 COPY --chown=root:root --chmod=0755 scripts/ /opt/factory/bin/
 COPY --chown=root:root --chmod=0644 schemas/ /opt/factory/schemas/
 COPY --chown=root:root --chmod=0644 defaults/ /opt/factory/defaults/
+# Seccomp profile for `docker run --security-opt seccomp=...` (see README, "Execution modes").
+# Docker applies it client-side, so operators copy it out with `docker cp`.
+COPY --chown=root:root --chmod=0644 security/seccomp-agent-sandbox.json /opt/factory/security/seccomp-agent-sandbox.json
 COPY --chown=root:root --chmod=0644 config/claude-code/managed-settings.json /etc/claude-code/managed-settings.json
 RUN mv /opt/factory/bin/lib /opt/factory/lib \
  && mv /tmp/tool-versions.json /opt/factory/tool-versions.json \

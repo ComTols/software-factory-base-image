@@ -44,6 +44,7 @@ to root, so the agent cannot change them.
 /home/agent/.claude               Claude profile (CLAUDE_CONFIG_DIR; persistent volume)
 /artifacts                        export output: bundles, ticket.md, export-result.json
 /opt/factory/{bin,lib,schemas,defaults}
+/opt/factory/security/seccomp-agent-sandbox.json   agent seccomp profile (image contract; see below)
 /run/factory/config               configuration files (read-only mount)
 /run/factory/secrets              Git credentials (read-only mount; trusted phases only)
 ```
@@ -85,9 +86,23 @@ following:
 `FACTORY_AGENT_SANDBOX` controls the Claude Code Bash sandbox (bubblewrap):
 
 - `strict` (default) needs the seccomp profile
-  `security/seccomp-agent-sandbox.json`. This is Docker's default profile
+  `/opt/factory/security/seccomp-agent-sandbox.json`, which the image ships
+  and which matches the image version. This is Docker's default profile
   plus the user-namespace syscalls; it adds no capabilities and does not
   make the container privileged.
+
+  Docker applies seccomp profiles on the client side, so the Orchestrator
+  must read the profile before it creates the agent container:
+
+  ```bash
+  id=$(docker create ghcr.io/<owner>/<repo>:v0.0.1)
+  docker cp "${id}:/opt/factory/security/seccomp-agent-sandbox.json" ./seccomp-agent-sandbox.json
+  docker rm "${id}"
+  ```
+
+  The copy in the repository (`security/seccomp-agent-sandbox.json`) is
+  identical to the one in the image of the same commit. CI checks that it is
+  up to date with `security/generate-seccomp-profile.py --check`.
 - `weak` uses `enableWeakerNestedSandbox`.
 - `off` relies on container isolation only.
 
@@ -101,7 +116,7 @@ Example (headless):
 
 ```bash
 docker run --rm --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges:true \
-  --security-opt seccomp=security/seccomp-agent-sandbox.json \
+  --security-opt seccomp=./seccomp-agent-sandbox.json \
   -v ws-run1:/workspace -v claude-profile:/home/agent/.claude \
   ghcr.io/<owner>/<repo>:v0.0.1 agent -- -p "Implement the ticket" --output-format stream-json --verbose
 ```

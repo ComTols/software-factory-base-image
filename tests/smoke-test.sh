@@ -152,7 +152,23 @@ test_invalid_config() {
   assert_json "${LAST_OUTPUT}" '.error.code' invalid_configuration
 }
 
+test_seccomp_profile_in_image() {
+  # The Orchestrator reads the profile from a created (not started) container
+  # before it starts the agent. It must equal the committed profile of this commit.
+  local id dir
+  dir="$(mktemp -d)"
+  id="$(docker create "${IMAGE}")"
+  CLEANUP_CONTAINERS+=("${id}")
+  docker cp "${id}:/opt/factory/security/seccomp-agent-sandbox.json" "$(host_path "${dir}/profile.json")"
+  docker rm -f "${id}" >/dev/null
+  cmp "${dir}/profile.json" "${REPO_ROOT}/security/seccomp-agent-sandbox.json"
+  # stdin, not a path: the jq fallback runs in a container that cannot see host paths.
+  jq -e '.syscalls | any(.names[]? == "unshare" and .action == "SCMP_ACT_ALLOW")' < "${dir}/profile.json" >/dev/null
+  rm -rf "${dir}"
+}
+
 run_test "toolchains, user and immutability" test_toolchains
+run_test "seccomp profile is shipped in the image" test_seccomp_profile_in_image
 run_test "invalid configuration is rejected" test_invalid_config
 run_test "prepare -> agent -> export -> publish" test_end_to_end
 finish_tests

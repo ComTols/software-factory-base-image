@@ -43,6 +43,9 @@ jobs:
           echo "version=${{ steps.version.outputs.version || '0.0.0-pr' }}" >> "${GITHUB_OUTPUT}"
           echo "created=$(git log -1 --format=%cI "${GITHUB_SHA}")" >> "${GITHUB_OUTPUT}"
 
+      - name: Check seccomp profile is up to date
+        run: python3 security/generate-seccomp-profile.py --check
+
       - name: Set up Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
