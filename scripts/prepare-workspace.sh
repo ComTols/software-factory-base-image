@@ -132,6 +132,9 @@ prepare_repository() {
   if ! git_auth_setup "${repo}" >/dev/null; then
     repo_failure "${EXIT_INVALID_CONFIG}" invalid_credentials "credential material is unusable"
   fi
+  if repo_allows_insecure_http "${repo}"; then
+    log_warn "repository ${repo_id}: allowInsecureHttp is set; Git uses plain HTTP and sends the token to ${url} without TLS (development remotes only)"
+  fi
 
   if ! git_remote "${errfile}" clone --quiet --no-checkout --origin origin --no-recurse-submodules -- "${url}" "${dest}"; then
     if [[ "$(classify_git_failure "${errfile}")" == "auth" ]]; then

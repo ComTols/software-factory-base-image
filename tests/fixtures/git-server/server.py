@@ -151,16 +151,27 @@ def main():
     parser.add_argument("--key", required=True)
     parser.add_argument("--log", required=True)
     parser.add_argument("--port", type=int, default=8443)
+    parser.add_argument("--http-port", type=int, default=0,
+                        help="additional plain-HTTP listener with the same repositories (allowInsecureHttp tests)")
     args = parser.parse_args()
 
-    server = ThreadingHTTPServer(("0.0.0.0", args.port), Handler)
-    server.root = args.root
-    server.log_path = args.log
-    server.config_path = args.config
-    server.repos = {}
+    repos = {}
+
+    def make_server(port):
+        server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
+        server.root = args.root
+        server.log_path = args.log
+        server.config_path = args.config
+        server.repos = repos
+        return server
+
+    server = make_server(args.port)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(args.cert, args.key)
     server.socket = context.wrap_socket(server.socket, server_side=True)
+    if args.http_port:
+        plain = make_server(args.http_port)
+        threading.Thread(target=plain.serve_forever, daemon=True).start()
     print(f"git test server listening on {args.port}", flush=True)
     server.serve_forever()
 

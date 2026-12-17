@@ -71,6 +71,9 @@
         },
         "tlsCaFile": {
           "$ref": "initialization.schema.json#/$defs/absolutePath"
+        },
+        "allowInsecureHttp": {
+          "$ref": "initialization.schema.json#/$defs/allowInsecureHttp"
         }
       }
     },

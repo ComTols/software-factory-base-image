@@ -64,6 +64,10 @@ URL_PATH_RE = r"[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*"
 HTTPS_URL_RE = re.compile(
     rf"^https://(?P<host>{HOST_RE})(?::(?P<port>[0-9]{{1,5}}))?/(?P<path>{URL_PATH_RE})$"
 )
+# Plain HTTP: only with the per-repository opt-in allowInsecureHttp (development gateways).
+HTTP_URL_RE = re.compile(
+    rf"^http://(?P<host>{HOST_RE})(?::(?P<port>[0-9]{{1,5}}))?/(?P<path>{URL_PATH_RE})$"
+)
 SSH_URL_RE = re.compile(
     rf"^ssh://(?:(?P<user>[A-Za-z0-9][A-Za-z0-9._-]{{0,63}})@)?(?P<host>{HOST_RE})"
     rf"(?::(?P<port>[0-9]{{1,5}}))?/(?P<path>{URL_PATH_RE})$"
@@ -267,18 +271,29 @@ def derive_branch(ticket_id: str, title: str) -> str:
     return f"{ticket_id}-{slug}" if slug else ticket_id
 
 
-def parse_remote_url(url: str, auth_type: str, field: str, errors: list[str]) -> dict[str, Any] | None:
+def parse_remote_url(url: str, auth_type: str, field: str, errors: list[str],
+                     allow_insecure_http: bool = False) -> dict[str, Any] | None:
     if CONTROL_RE.search(url) or " " in url:
         errors.append(f"{field}: must not contain whitespace or control characters")
         return None
     if auth_type in ("none", "https_token"):
-        match = HTTPS_URL_RE.match(url)
-        if not match:
-            errors.append(
-                f"{field}: must be an https:// URL without embedded credentials, query or fragment "
-                f"(required for authentication type '{auth_type}')"
-            )
-            return None
+        if allow_insecure_http:
+            protocol, match = "http", HTTP_URL_RE.match(url)
+            if not match:
+                errors.append(
+                    f"{field}: must be an http:// URL without embedded credentials, query or fragment "
+                    f"(allowInsecureHttp is set; use it only for plain-HTTP development remotes)"
+                )
+                return None
+        else:
+            protocol, match = "https", HTTPS_URL_RE.match(url)
+            if not match:
+                hint = " (plain http:// requires allowInsecureHttp)" if url.startswith("http://") else ""
+                errors.append(
+                    f"{field}: must be an https:// URL without embedded credentials, query or fragment "
+                    f"(required for authentication type '{auth_type}'){hint}"
+                )
+                return None
         port = match.group("port")
         host = match.group("host").lower()
         if port is not None and not 1 <= int(port) <= 65535:
@@ -288,7 +303,7 @@ def parse_remote_url(url: str, auth_type: str, field: str, errors: list[str]) ->
         if any(segment in (".", "..") for segment in path.split("/")):
             errors.append(f"{field}: must not contain '.' or '..' path segments")
             return None
-        return {"protocol": "https", "host": host, "port": int(port) if port else None,
+        return {"protocol": protocol, "host": host, "port": int(port) if port else None,
                 "credentialHost": f"{host}:{port}" if port else host, "path": path}
     if auth_type == "ssh":
         match = SSH_URL_RE.match(url) or SCP_URL_RE.match(url)
@@ -338,14 +353,21 @@ def check_repositories(repositories: list[dict[str, Any]], errors: list[str], *,
             check_ref_name(repo["baseBranch"], f"{field}/baseBranch", errors)
         if with_remote:
             auth = repo["authentication"]
-            remote = parse_remote_url(repo["url"], auth["type"], f"{field}/url", errors)
+            insecure = repo.get("allowInsecureHttp", False) is True
+            if insecure and auth["type"] == "ssh":
+                errors.append(f"{field}/allowInsecureHttp: only applicable to http:// repositories")
+            remote = parse_remote_url(repo["url"], auth["type"], f"{field}/url", errors,
+                                      allow_insecure_http=insecure and auth["type"] != "ssh")
             if remote is not None:
                 repo["remote"] = remote
             check_authentication(auth, f"{field}/authentication", errors)
             if "tlsCaFile" in repo:
                 if auth["type"] == "ssh":
                     errors.append(f"{field}/tlsCaFile: only applicable to https:// repositories")
+                if insecure:
+                    errors.append(f"{field}/tlsCaFile: must not be combined with allowInsecureHttp")
                 check_path_under(repo["tlsCaFile"], (CONFIG_ROOT, SECRETS_ROOT), f"{field}/tlsCaFile", errors)
+            repo["allowInsecureHttp"] = insecure
         repo["path"] = f"{REPOSITORIES_ROOT}/{name}"
 
 

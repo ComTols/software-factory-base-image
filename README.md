@@ -187,7 +187,7 @@ secret paths under `/run/factory/secrets`. See `examples/`.
 
 - `initialization.json` (prepare): ticket `{id, title, branch?,
   descriptionFile?}`, git author, and per-repository `{id, name, url,
-  baseBranch, authentication, tlsCaFile?}`. Authentication is one of:
+  baseBranch, authentication, tlsCaFile?, allowInsecureHttp?}`. Authentication is one of:
   - `{"type":"none"}`
   - `{"type":"https_token","username":"oauth2","secretFile":"..."}`
   - `{"type":"ssh","privateKeyFile":"...","knownHostsFile":"..."}`
@@ -196,7 +196,24 @@ secret paths under `/run/factory/secrets`. See `examples/`.
   `repositories[{id, name, expectedInitialCommit}]`.
 - `post-job-publish.json`: `phase: "publish"`, branch, and per repository
   `url`, `authentication`, `expectedInitialCommit`, optional
-  `expectedFinalCommit`.
+  `expectedFinalCommit`, `tlsCaFile` and `allowInsecureHttp`.
+
+**Plain-HTTP remotes (development only).** Remote URLs must be `https://`,
+unless a repository sets `"allowInsecureHttp": true`. The local git-gateway
+Compose setup, for example, serves Git at `http://host:port/git/<id>.git`.
+With the flag set:
+
+- the URL must be `http://host[:port]/path`, checked as strictly as
+  `https://`: no userinfo, query, fragment or `.`/`..` segments;
+- `https://`, `ssh` authentication and `tlsCaFile` together with the flag
+  are configuration errors;
+- Git may use plain HTTP (`protocol.http.allow=always`) for that
+  repository's commands only. For every other repository it stays `never`;
+- the credential helper answers only for protocol `http` and exactly that
+  host and path;
+- prepare and publish log a warning, because the token is sent without TLS.
+
+The same flag must be set in the prepare and the publish configuration.
 
 If `ticket.branch` is omitted, the branch name is `<ID>-<slug-of-title>`,
 for example `SF-42-implement-user-service`. The prepare result reports the
@@ -262,8 +279,16 @@ Repository statuses are `prepared`, `exported`, `published`,
 
 ```bash
 docker buildx build --load -t factory-base-image:dev .
-IMAGE=factory-base-image:dev bash tests/smoke-test.sh   # needs Docker; uses a local HTTPS git test server
+IMAGE=factory-base-image:dev bash tests/smoke-test.sh   # needs Docker; uses a local HTTPS (+ plain HTTP) git test server
+# Manual, not in CI: full flow against the git-gateway Compose setup (mock provider, plain HTTP).
+# Needs ../git-gateway; starts and removes its own Compose project without host ports.
+IMAGE=factory-base-image:dev GIT_GATEWAY_DIR=../git-gateway bash tests/gateway-e2e.sh
 ```
+
+Run `tests/gateway-e2e.sh` after a change of the image's Git version. The
+gateway rejects push options, signed, atomic and multi-ref pushes, tags and
+shallow pushes. If Git starts to send such a capability, the publish step
+of this test fails.
 
 On every push to `master`, `.github/workflows/build-and-publish.yml` does the
 following:

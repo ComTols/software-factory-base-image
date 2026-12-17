@@ -44,6 +44,15 @@ if [[ ! -t 1 ]]; then c_red=""; c_green=""; c_reset=""; fi
 
 cleanup_all() {
   local c v n
+  local -a found=()
+  # Tests run in subshells, so their CLEANUP_* entries do not reach this
+  # process; everything named with the TEST_ID prefix is removed as well.
+  mapfile -t found < <(docker ps -aq --filter "name=^${TEST_ID}-" 2>/dev/null || true)
+  CLEANUP_CONTAINERS+=("${found[@]}")
+  mapfile -t found < <(docker volume ls -q --filter "name=^${TEST_ID}-" 2>/dev/null || true)
+  CLEANUP_VOLUMES+=("${found[@]}")
+  mapfile -t found < <(docker network ls -q --filter "name=^${TEST_ID}-" 2>/dev/null || true)
+  CLEANUP_NETWORKS+=("${found[@]}")
   for c in "${CLEANUP_CONTAINERS[@]}"; do docker rm -f "${c}" >/dev/null 2>&1 || true; done
   for v in "${CLEANUP_VOLUMES[@]}"; do docker volume rm -f "${v}" >/dev/null 2>&1 || true; done
   for n in "${CLEANUP_NETWORKS[@]}"; do docker network rm "${n}" >/dev/null 2>&1 || true; done
@@ -151,7 +160,7 @@ new_volume() {
 }
 
 new_network() {
-  local name="${TEST_ID}-net"
+  local name="${TEST_ID}-net-${RANDOM}${RANDOM}"
   docker network create "${name}" >/dev/null
   CLEANUP_NETWORKS+=("${name}")
   printf '%s' "${name}"
@@ -202,9 +211,9 @@ GIT_BASE_URL="https://git.test:8443"
 start_git_server() {
   GIT_NETWORK="$(new_network)"
   local fixtures
-  fixtures="$(new_volume fixtures)"
+  fixtures="$(new_volume "fixtures-${RANDOM}${RANDOM}")"
   tar_into_volume "${fixtures}" "${TESTS_DIR}/fixtures/git-server"
-  GIT_SERVER="${TEST_ID}-gitserver"
+  GIT_SERVER="${TEST_ID}-gitserver-${RANDOM}${RANDOM}"
   docker run -d --name "${GIT_SERVER}" --network "${GIT_NETWORK}" --network-alias "${GIT_SERVER_HOST}" \
     "${RUNTIME_OPTS[@]}" -v "${fixtures}:/fixtures:ro" --entrypoint bash "${IMAGE}" \
     -c 'bash /fixtures/admin.sh init && exec bash /fixtures/admin.sh serve' >/dev/null

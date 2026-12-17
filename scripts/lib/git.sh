@@ -28,11 +28,16 @@ GIT_BASE_ENV=()
 # Per-repository authentication (populated by git_auth_setup).
 GIT_AUTH_ENV=()
 GIT_AUTH_ARGS=()
-# Network protocol restrictions for remote operations.
+# Per-repository transport exceptions, applied after GIT_PROTOCOL_ARGS
+# (populated by git_auth_setup; only the allowInsecureHttp opt-in).
+GIT_TRANSPORT_ARGS=()
+# Network protocol restrictions for remote operations. Plain HTTP stays
+# disabled unless a repository sets allowInsecureHttp.
 readonly GIT_PROTOCOL_ARGS=(
   -c protocol.allow=never
   -c protocol.https.allow=always
   -c protocol.ssh.allow=always
+  -c protocol.http.allow=never
   -c http.followRedirects=initial
 )
 
@@ -59,6 +64,13 @@ git_env_init() {
 git_auth_reset() {
   GIT_AUTH_ENV=()
   GIT_AUTH_ARGS=(-c credential.helper= -c core.askPass= -c core.sshCommand=)
+  GIT_TRANSPORT_ARGS=()
+}
+
+# repo_allows_insecure_http <repository-json>: true if the (validated)
+# repository opted in to a plain-HTTP remote.
+repo_allows_insecure_http() {
+  [[ "$(jq -r '.allowInsecureHttp == true and .remote.protocol == "http"' <<<"$1")" == "true" ]]
 }
 
 # git_auth_setup <repository-json>
@@ -91,7 +103,7 @@ git_auth_setup() {
       GIT_AUTH_ARGS=(-c credential.helper= -c "credential.helper=${GIT_CREDENTIAL_HELPER}" -c credential.useHttpPath=true
         -c core.askPass= -c core.sshCommand=)
       GIT_AUTH_ENV=(
-        "FACTORY_GIT_CRED_PROTOCOL=https"
+        "FACTORY_GIT_CRED_PROTOCOL=$(jq -r '.remote.protocol' <<<"${repo}")"
         "FACTORY_GIT_CRED_HOST=$(jq -r '.remote.credentialHost' <<<"${repo}")"
         "FACTORY_GIT_CRED_PATH=$(jq -r '.remote.path' <<<"${repo}")"
         "FACTORY_GIT_CRED_USERNAME=$(jq -r '.authentication.username' <<<"${repo}")"
@@ -128,6 +140,9 @@ git_auth_setup() {
       ;;
   esac
   GIT_AUTH_ARGS+=("${tls_args[@]}")
+  if repo_allows_insecure_http "${repo}"; then
+    GIT_TRANSPORT_ARGS=(-c protocol.http.allow=always)
+  fi
 }
 
 # git_run <git-args...>: local Git command without credentials. Output goes
@@ -144,7 +159,7 @@ git_remote() {
   shift
   local status=0
   env -i "${GIT_BASE_ENV[@]}" "${GIT_AUTH_ENV[@]}" /usr/bin/git "${GIT_AUTH_ARGS[@]}" "${GIT_PROTOCOL_ARGS[@]}" \
-    -c core.hooksPath=/dev/null "$@" 2>|"${errfile}" || status=$?
+    "${GIT_TRANSPORT_ARGS[@]}" -c core.hooksPath=/dev/null "$@" 2>|"${errfile}" || status=$?
   cat -- "${errfile}" >&2 || true
   return "${status}"
 }

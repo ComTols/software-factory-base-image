@@ -112,8 +112,13 @@
         }
       ]
     },
+    "allowInsecureHttp": {
+      "description": "Development only. When true, url must be http://host[:port]/path (authentication none or https_token) and Git may use plain HTTP for this repository only; the token is then sent without TLS. Must not be combined with tlsCaFile. Default false.",
+      "type": "boolean",
+      "default": false
+    },
     "remoteUrl": {
-      "description": "https://host[:port]/path (authentication none or https_token) or ssh://[user@]host[:port]/path or user@host:path (authentication ssh). Embedded credentials, query strings and fragments are rejected.",
+      "description": "https://host[:port]/path (authentication none or https_token; http:// only with allowInsecureHttp) or ssh://[user@]host[:port]/path or user@host:path (authentication ssh). Embedded credentials, query strings and fragments are rejected.",
       "type": "string",
       "minLength": 8,
       "maxLength": 1024
@@ -131,6 +136,9 @@
         "tlsCaFile": {
           "description": "Optional PEM CA bundle (below /run/factory/config/ or /run/factory/secrets/) that replaces the system CA store for this https repository only; intended for self-hosted Git servers with private CAs.",
           "$ref": "#/$defs/absolutePath"
+        },
+        "allowInsecureHttp": {
+          "$ref": "#/$defs/allowInsecureHttp"
         }
       }
     }

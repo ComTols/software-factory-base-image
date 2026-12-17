@@ -19,7 +19,7 @@ case "${cmd}" in
     ;;
   serve)
     exec python3 /fixtures/server.py --root "${ROOT}" --config "${CONFIG}" --cert "${SRV}/cert.pem" \
-      --key "${SRV}/key.pem" --log "${SRV}/access.log" --port 8443
+      --key "${SRV}/key.pem" --log "${SRV}/access.log" --port 8443 --http-port 8080
     ;;
   cert) cat "${SRV}/cert.pem" ;;
   log) cat "${SRV}/access.log" ;;

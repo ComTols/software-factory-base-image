@@ -154,6 +154,96 @@ test_invalid_config() {
   assert_json "${LAST_OUTPUT}" '.error.code' invalid_configuration
 }
 
+test_insecure_http_remote() {
+  # Plain-HTTP development remotes (git-gateway Compose setup) need the
+  # per-repository opt-in allowInsecureHttp; without it http:// is rejected.
+  start_git_server
+  local tok="sftest-plain-${RANDOM}${RANDOM}" uuid="0f8c2a4e-5b1d-4c3e-9a7f-1d2e3f4a5b6c"
+  git_admin create-repo git/repo-1.git run "${tok}" false main >/dev/null
+  local ws cfg sec art
+  ws="$(new_volume hws)"; cfg="$(new_volume hcfg)"; sec="$(new_volume hsec)"; art="$(new_volume hart)"
+  for v in "${ws}" "${art}"; do vol_init "${v}"; done
+  printf '%s\n' "${tok}" | vol_write "${sec}" repo-1-token 0400
+  printf 'ca\n' | vol_write "${cfg}" ca.pem
+  local url="http://${GIT_SERVER_HOST}:8080/git/repo-1.git" branch="isalian/SF-1/${uuid}"
+
+  repo_http() { # extra-json
+    jq -cn --arg u "${url}" --argjson extra "$1" \
+      '{id: "repo-1", name: "repo-1", url: $u, baseBranch: "main",
+        authentication: {type: "https_token", username: "run", secretFile: "/run/factory/secrets/repo-1-token"}} + $extra'
+  }
+  init_config() { # branch repo-json
+    jq -n --arg b "$1" --argjson r "$2" '{schemaVersion: 1, runId: "run-http", git: {authorName: "Agent", authorEmail: "agent@example.com"},
+      ticket: {id: "SF-1", title: "Plain HTTP", branch: $b}, repositories: [$r]}'
+  }
+  validate() { # file
+    docker run --rm --network none -v "${cfg}:/run/factory/config:ro" --entrypoint /usr/bin/python3 "${IMAGE}" \
+      -I /opt/factory/lib/factory_config.py validate initialization "/run/factory/config/$1"
+  }
+  init_config "${branch}" "$(repo_http '{}')" | vol_write "${cfg}" noflag.json
+  init_config "${branch}" "$(repo_http '{"allowInsecureHttp": true, "tlsCaFile": "/run/factory/config/ca.pem"}')" | vol_write "${cfg}" ca.json
+  init_config "${branch}-2" "$(repo_http '{"allowInsecureHttp": true}')" | vol_write "${cfg}" retry.json
+  init_config "${branch}" "$(repo_http '{"allowInsecureHttp": true}')" | vol_write "${cfg}" job.json
+  jq -n --argjson r "$(repo_http '{"allowInsecureHttp": true}' | jq -c '.url = "https://git.test/git/repo-1.git"')" \
+    '{schemaVersion: 1, runId: "r", git: {authorName: "A", authorEmail: "a@example.com"}, ticket: {id: "SF-1", title: "x"}, repositories: [$r]}' |
+    vol_write "${cfg}" https-flag.json
+
+  # Validation: no flag, flag + tlsCaFile, flag + https:// URL are errors; retry branch names pass.
+  local out
+  out="$(validate noflag.json)" && return 1
+  assert_contains "${out}" "plain http:// requires allowInsecureHttp"
+  out="$(validate ca.json)" && return 1
+  assert_contains "${out}" "must not be combined with allowInsecureHttp"
+  out="$(validate https-flag.json)" && return 1
+  assert_contains "${out}" "must be an http:// URL"
+  out="$(validate retry.json)"
+  assert_json "${out}" '.ticket.branch' "${branch}-2"
+  assert_json "${out}" '.repositories[0].remote.protocol' http
+
+  # prepare over plain HTTP
+  run_container --network "${GIT_NETWORK}" -v "${ws}:/workspace" -v "${cfg}:/run/factory/config:ro" \
+    -v "${sec}:/run/factory/secrets:ro" -- prepare --config /run/factory/config/job.json
+  [[ "${LAST_EXIT}" -eq 0 ]] || { show_last; return 1; }
+  local prep="${LAST_OUTPUT}"
+  assert_json "${prep}" '.branch' "${branch}"
+  assert_json "${prep}" '.repositories[0].status' prepared
+  assert_contains "${LAST_STDERR}" "allowInsecureHttp is set"
+  assert_not_contains "${prep}${LAST_STDERR}" "${tok}" "token in prepare output"
+
+  # agent commit (no network), export
+  docker run --rm -i "${RUNTIME_OPTS[@]}" --network none -v "${ws}:/workspace" --entrypoint bash "${IMAGE}" -s <<'EOF'
+set -euo pipefail
+cd /workspace/repositories/repo-1
+echo feature > feature.txt && git add -A && git commit -qm "feat(SF-1): add feature"
+EOF
+  jq -n --argjson p "${prep}" '{schemaVersion: 1, runId: "run-http", ticketId: "SF-1", phase: "export", branch: $p.branch,
+      git: {authorName: "Agent", authorEmail: "agent@example.com"},
+      repositories: [$p.repositories[] | {id, name, expectedInitialCommit: .initialCommit}]}' | vol_write "${cfg}" export.json
+  run_container --network none -v "${ws}:/workspace" -v "${cfg}:/run/factory/config:ro" -v "${art}:/artifacts" \
+    -- post-job --config /run/factory/config/export.json
+  [[ "${LAST_EXIT}" -eq 0 ]] || { show_last; return 1; }
+  local exp="${LAST_OUTPUT}"
+  assert_json "${exp}" '.repositories[0].fallbackCommitCreated' false
+
+  # publish: rejected without the flag, pushed with it
+  publish_config() { # extra-json
+    jq -n --argjson p "${prep}" --argjson e "${exp}" --argjson r "$(repo_http "$1" | jq -c 'del(.baseBranch)')" \
+      '{schemaVersion: 1, runId: "run-http", ticketId: "SF-1", phase: "publish", branch: $p.branch,
+        repositories: [$r + {expectedInitialCommit: $p.repositories[0].initialCommit, expectedFinalCommit: $e.repositories[0].finalCommit}]}'
+  }
+  publish_config '{}' | vol_write "${cfg}" publish-noflag.json
+  publish_config '{"allowInsecureHttp": true}' | vol_write "${cfg}" publish.json
+  run_container --network "${GIT_NETWORK}" -v "${art}:/artifacts:ro" -v "${cfg}:/run/factory/config:ro" \
+    -v "${sec}:/run/factory/secrets:ro" -- post-job --config /run/factory/config/publish-noflag.json
+  assert_eq 10 "${LAST_EXIT}" "publish of http:// without allowInsecureHttp"
+  run_container --network "${GIT_NETWORK}" -v "${art}:/artifacts:ro" -v "${cfg}:/run/factory/config:ro" \
+    -v "${sec}:/run/factory/secrets:ro" -- post-job --config /run/factory/config/publish.json
+  [[ "${LAST_EXIT}" -eq 0 ]] || { show_last; return 1; }
+  assert_json "${LAST_OUTPUT}" '.repositories[0].status' published
+  assert_contains "${LAST_STDERR}" "allowInsecureHttp is set"
+  assert_eq "$(jq -r '.repositories[0].finalCommit' <<<"${exp}")" "$(git_admin head git/repo-1.git "${branch}" | tr -d '\r')"
+}
+
 test_seccomp_profile_in_image() {
   # The Orchestrator reads the profile from a created (not started) container
   # before it starts the agent. It must equal the committed profile of this commit.
@@ -236,6 +326,7 @@ else
   printf -- '--- headless agent run in the strict sandbox: skipped (set CLAUDE_PROFILE_VOLUME)\n'
 fi
 run_test "seccomp profile is shipped in the image" test_seccomp_profile_in_image
+run_test "plain-HTTP remote with allowInsecureHttp (prepare -> export -> publish)" test_insecure_http_remote
 run_test "invalid configuration is rejected" test_invalid_config
 run_test "prepare -> agent -> export -> publish" test_end_to_end
 finish_tests

@@ -120,6 +120,9 @@ publish_repository() {
     fail "${EXIT_EXPORT}" bundle_missing "bundle ${bundle} is missing or not a regular file"
 
   git_auth_setup "${repo}" >/dev/null || fail "${EXIT_INVALID_CONFIG}" invalid_credentials "credential material is unusable"
+  if repo_allows_insecure_http "${repo}"; then
+    log_warn "repository ${repo_id}: allowInsecureHttp is set; Git uses plain HTTP and sends the token to ${url} without TLS (development remotes only)"
+  fi
 
   # 1. Fresh, isolated bare repository.
   local bare
