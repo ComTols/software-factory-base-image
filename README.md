@@ -109,6 +109,55 @@ following:
 Agent mode exits with code 20 if the sandbox cannot start.
 `FACTORY_AGENT_ALLOWED_DOMAINS` adds hosts to the sandbox's network
 allowlist, which covers the common package registries by default.
+
+With the sandbox on (`strict`, `weak`), the agent settings allow every Bash
+command in advance (`permissions.allow: ["Bash"]`), because every command
+runs inside the sandbox (`allowUnsandboxedCommands: false`).
+`autoAllowBashIfSandboxed` alone is not enough. Claude Code 2.1.345 still asks
+for approval for commands it cannot analyse, for example `X=1; echo "$X"` or
+`D=$(mktemp -d) && cd "$D"`, and a headless run denies every such request.
+The `Read`/`Edit` deny rules for the profile and `/run/factory` still apply
+to Bash commands. With `off`, the allow rule is removed again.
+
+Inside the sandbox, Bash commands can write only to the following places:
+
+- `/workspace`;
+- the per-user temporary directory that Claude Code creates
+  (`/tmp/claude-1000`; `TMPDIR` points there, so `mktemp -d`, pytest's
+  `tmp_path` and other `TMPDIR` users work);
+- the tool caches below the home directory listed in
+  `sandbox.filesystem.allowWrite`: `~/.cache` (Go build cache, pip, uv,
+  yarn), `~/.local`, `~/go`, `~/.cargo`, `~/.npm`, `~/.m2`, `~/.gradle`.
+  The entrypoint creates these directories before Claude Code starts,
+  because the sandbox can only bind directories that exist.
+
+`/tmp` itself stays read-only. `~/.config` stays read-only on purpose:
+Git reads `~/.config/git/config`, and Claude Code runs Git outside the
+sandbox. The container is removed after the run, so nothing written to
+the caches outlives the run.
+
+### Push protection
+
+The agent phase cannot publish. This does not rely on Claude Code
+permission rules. Rules such as `Bash(git push *)` were removed, because
+they made headless runs refuse ordinary commands. Instead, the following
+protections apply:
+
+1. **No credentials (primary).** The Orchestrator mounts no secrets.
+   Agent mode refuses to start if `/run/factory/secrets` is not empty, if
+   `SSH_AUTH_SOCK` is set, or if credential-like environment variables are
+   set. `prepare` checks that no token remains in `.git`.
+2. **Dummy push URL.** `prepare` sets `remote.origin.pushurl` to
+   `PUSH-DISABLED--publishing-is-performed-by-the-software-factory`, so a
+   plain `git push` fails immediately.
+3. **Network allowlist.** The sandbox allows only the package registries
+   and the hosts in `FACTORY_AGENT_ALLOWED_DOMAINS`. The Git host is not
+   reachable unless the Orchestrator adds it.
+4. **Separate publish phase.** Only `publish` holds push credentials. It
+   pushes the exported bundle as a fast-forward. A remote branch that has
+   moved is rejected, never rebased.
+
+`defaults/agent-instructions.md` also tells the agent never to push.
 `defaults/agent-instructions.md` is a template that the Orchestrator can
 pass with `--append-system-prompt`.
 
@@ -239,9 +288,12 @@ tag stays reserved and is not reused. The repository must allow
   agent user. The deny rules only restrict Claude's built-in tools. Bash
   commands are kept away from it only while the bubblewrap sandbox is
   active, which needs the custom seccomp profile.
-  - Testing so far: bubblewrap was confirmed to start under that profile.
-  - Not tested: Claude Code's sandbox enforcement end to end, which needs a
-    logged-in profile.
+  - Testing so far: bubblewrap starts under that profile. In a headless
+    run with a logged-in profile (2026-12-16, Claude Code 2.1.345), a
+    sandboxed `wc -c` of the credential file failed with "Permission
+    denied", even with all permission deny rules removed. The optional
+    smoke test (`CLAUDE_PROFILE_VOLUME`) covers the Bash and temp
+    behaviour, not this read check.
   - With `FACTORY_AGENT_SANDBOX=off`, agent-run code can read the Claude
     credentials.
 - `context.json` is read-only only by file mode; the agent can change it.

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Minimal smoke test for the image. Requires Docker and jq (falls back to the
 # image's jq). Usage: IMAGE=factory-base-image:dev bash tests/smoke-test.sh
+# With CLAUDE_PROFILE_VOLUME=<logged-in profile volume>, a real headless agent
+# run in the strict sandbox is tested as well (uses the profile's Claude quota).
 # shellcheck source=lib/testlib.sh
 source "$(dirname "$0")/lib/testlib.sh"
 
@@ -167,7 +169,72 @@ test_seccomp_profile_in_image() {
   rm -rf "${dir}"
 }
 
+test_agent_settings() {
+  # Bash rules other than the blanket allow make Claude Code refuse commands
+  # it cannot parse (variables, quoted text) in headless runs. Pushes are
+  # prevented by missing credentials, the dummy pushurl and the sandbox
+  # network allowlist instead (README, "Push protection").
+  local s
+  s="$(docker run --rm --network none --entrypoint cat "${IMAGE}" /opt/factory/defaults/claude/agent-settings.json)"
+  assert_json "${s}" '[.permissions.deny[] | select(startswith("Bash"))] | length' 0 "Bash deny rules"
+  assert_json "${s}" '.permissions.allow == ["Bash"]' true "Bash allow rule"
+  assert_json "${s}" '.sandbox.filesystem.allowWrite | index("/home/agent/.cache") != null' true "go build cache writable"
+  assert_json "${s}" '[.sandbox.filesystem.allowWrite[] | select(startswith("/home/agent/.claude") or startswith("/home/agent/.config"))] | length' 0 \
+    "allowWrite must not open the profile or ~/.config"
+}
+
+# Optional: a real headless agent run in the strict sandbox. Needs a logged-in
+# Claude profile volume: CLAUDE_PROFILE_VOLUME=<volume> bash tests/smoke-test.sh
+test_headless_agent() {
+  local ws out
+  ws="$(new_volume agentws)"
+  docker run --rm -i --user 1000:1000 --network none -v "${ws}:/workspace" --entrypoint bash "${IMAGE}" -s <<'EOF'
+set -euo pipefail
+mkdir -p /workspace/repositories/demo /workspace/.factory
+cd /workspace/repositories/demo
+git init -q -b SF-1-probe
+git config user.name a; git config user.email a@example.com
+git remote add origin https://git.example.invalid/team/demo.git
+git config remote.origin.pushurl PUSH-DISABLED--publishing-is-performed-by-the-software-factory
+printf 'def test_tmp(tmp_path):\n    (tmp_path / "f").write_text("x")\n    assert (tmp_path / "f").read_text() == "x"\n' > test_tmp.py
+printf 'package main\n\nfunc main() {}\n' > main.go
+printf 'module demo\n\ngo 1.27\n' > go.mod
+git add -A && git commit -qm init
+echo '{}' > /workspace/.factory/context.json
+EOF
+  local prompt
+  # shellcheck disable=SC2016 # the variables expand inside the agent's sandbox
+  prompt='This is an infrastructure test. Use the Bash tool to run each command below exactly as written, one Bash call per command, in this order. Do not change, split or retry a command; continue with the next one if it fails or is refused. Then reply with "done".
+1. X=1; echo "X=$X"
+2. python3 -c "print('\''quoted a b'\'')"
+3. D=$(mktemp -d) && echo ok > "$D/f" && echo "TMP_OK $(cat "$D/f") $D"
+4. cd /workspace/repositories/demo && pytest -q -p no:cacheprovider test_tmp.py
+5. cd /workspace/repositories/demo && go build -o "$(mktemp -d)/demo" . && echo GO_BUILD_OK
+6. cd /workspace/repositories/demo && git push origin HEAD; echo "PUSH_EXIT=$?"'
+  run_container --security-opt "seccomp=$(host_path "${REPO_ROOT}/security/seccomp-agent-sandbox.json")" \
+    -v "${ws}:/workspace" -v "${CLAUDE_PROFILE_VOLUME}:/home/agent/.claude" \
+    -- agent -- -p "${prompt}" --output-format stream-json --verbose --max-turns 15
+  [[ "${LAST_EXIT}" -eq 0 ]] || { show_last; return 1; }
+  out="$(jq -rs '[.[] | select(.type == "user") | .message.content[]? | select(.type == "tool_result")
+    | .content | if type == "array" then map(.text? // "") | join("") else . end] | join("\n")' <<<"${LAST_OUTPUT}")"
+  assert_json "$(jq -cs 'map(select(.type == "result")) | last' <<<"${LAST_OUTPUT}")" '.permission_denials | length' 0 \
+    "permission denials"
+  assert_contains "${out}" "X=1"
+  assert_contains "${out}" "quoted a b"
+  assert_contains "${out}" "TMP_OK ok /tmp/claude-1000/"
+  assert_contains "${out}" "1 passed"
+  assert_contains "${out}" "GO_BUILD_OK"
+  assert_contains "${out}" "PUSH_EXIT="
+  assert_not_contains "${out}" "PUSH_EXIT=0" "git push succeeded"
+}
+
 run_test "toolchains, user and immutability" test_toolchains
+run_test "agent settings: no Bash deny rules, writable tool caches" test_agent_settings
+if [[ -n "${CLAUDE_PROFILE_VOLUME:-}" ]]; then
+  run_test "headless agent run in the strict sandbox" test_headless_agent
+else
+  printf -- '--- headless agent run in the strict sandbox: skipped (set CLAUDE_PROFILE_VOLUME)\n'
+fi
 run_test "seccomp profile is shipped in the image" test_seccomp_profile_in_image
 run_test "invalid configuration is rejected" test_invalid_config
 run_test "prepare -> agent -> export -> publish" test_end_to_end

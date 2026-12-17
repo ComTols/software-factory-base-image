@@ -2,13 +2,14 @@
   "permissions": {
     "defaultMode": "acceptEdits",
     "disableBypassPermissionsMode": "disable",
+    "allow": [
+      "Bash"
+    ],
     "deny": [
       "Read(//home/agent/.claude/**)",
       "Edit(//home/agent/.claude/**)",
       "Read(//run/factory/**)",
-      "Edit(//workspace/.factory/context.json)",
-      "Bash(git push *)",
-      "Bash(git push)"
+      "Edit(//workspace/.factory/context.json)"
     ]
   },
   "sandbox": {
@@ -47,6 +48,15 @@
       ]
     },
     "filesystem": {
+      "allowWrite": [
+        "/home/agent/.cache",
+        "/home/agent/.local",
+        "/home/agent/go",
+        "/home/agent/.cargo",
+        "/home/agent/.npm",
+        "/home/agent/.m2",
+        "/home/agent/.gradle"
+      ],
       "denyRead": [
         "/home/agent/.claude/.credentials.json",
         "/run/factory"

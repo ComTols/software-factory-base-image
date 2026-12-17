@@ -98,7 +98,9 @@ agent_settings() {
   fi
   jq -c --arg mode "${mode}" --argjson extra "${domains_json}" '
     if $mode == "off" then
+      # Without the sandbox, Bash commands are not allowed in advance.
       .sandbox = {enabled: false}
+      | .permissions.allow -= ["Bash"]
     else
       .sandbox.network.allowedDomains += $extra
       | .sandbox.enableWeakerNestedSandbox = ($mode == "weak")
@@ -121,6 +123,17 @@ check_sandbox() {
     exit "${EXIT_SANDBOX_UNAVAILABLE}"
   fi
   rm -f "${TMPDIR:-/tmp}/bwrap-check.$$"
+}
+
+# Creates the extra writable sandbox paths below $HOME (tool caches such as
+# ~/.cache/go-build or ~/go/pkg/mod). The sandbox can only bind paths that
+# exist when a command starts; a missing one would stay read-only.
+create_sandbox_write_paths() {
+  local settings="$1" path
+  while IFS= read -r path; do
+    [[ "${path}" == "${HOME}/"* ]] || continue
+    mkdir -p -- "${path}"
+  done < <(jq -r '.sandbox.filesystem.allowWrite[]?' <<<"${settings}")
 }
 
 check_profile_directory() {
@@ -160,6 +173,7 @@ mode_agent() {
   esac
   local settings
   settings="$(agent_settings "${sandbox}")"
+  create_sandbox_write_paths "${settings}"
   local -a args=()
   if [[ $# -gt 0 ]]; then
     mapfile -d '' -t args < <(strip_double_dash "$@")

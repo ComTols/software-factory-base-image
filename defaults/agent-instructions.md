@@ -38,6 +38,13 @@ the task prompt you received.
 - If a validation step cannot be executed (missing service, missing
   credentials, unsupported environment), state that explicitly instead of
   claiming success.
+- Shell commands run in a sandbox. Only these places are writable:
+  - `/workspace`;
+  - the temporary directory in `$TMPDIR` (use `mktemp -d`);
+  - the tool caches in your home directory (`~/.cache`, `~/.local`, `~/go`,
+    `~/.cargo`, `~/.npm`, `~/.m2`, `~/.gradle`).
+
+  Do not hard-code paths below `/tmp`.
 
 ## 4. Commit locally
 
